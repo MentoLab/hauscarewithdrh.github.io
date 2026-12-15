@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>HausCare Records</title>
+<style>
+:root{--bg:#f5fafc;--card:#fff;--ink:#10303d;--mute:#58737f;--brand:#1278a6;--line:#d3e5ee;--bad:#b3261e;--on:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1a22;--card:#132833;--ink:#e4f1f7;--mute:#98b5c2;--brand:#4cb8e0;--line:#254757;--bad:#ff8a80;--on:#062433}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+[hidden]{display:none!important}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+main{max-width:720px;margin:0 auto;padding:16px}
+h2{margin:0 0 12px;font-size:1.3rem}h3{margin:20px 0 8px;font-size:1rem;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+label{display:block;font-weight:600;font-size:.88rem;margin:12px 0 4px}
+input,select,textarea{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+textarea{min-height:90px;resize:vertical}
+button,.btn{background:var(--brand);color:var(--on);border:0;border-radius:10px;padding:11px 18px;font:600 1rem system-ui,sans-serif;cursor:pointer;text-decoration:none;display:inline-block}
+button.alt,header button{background:transparent;color:var(--brand);border:1.5px solid var(--brand);padding:7px 12px;font-size:.9rem}
+.row{display:flex;gap:10px;margin-bottom:12px}.row input{flex:1}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.item{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;color:inherit;text-decoration:none}
+.item span{display:block;color:var(--mute);font-size:.88rem}
+.err{color:var(--bad)}.mute{color:var(--mute);font-size:.9rem}
+.warn{background:rgba(179,38,30,.1);border-left:4px solid var(--bad);padding:8px 12px;border-radius:6px;margin:10px 0}
+.chk{display:flex;gap:10px;align-items:flex-start;font-weight:400}.chk input{width:auto;margin-top:5px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;display:none;z-index:5}
+header{flex-wrap:wrap;gap:6px 10px}
+</style>
+</head>
+<body>
+<header id="bar" hidden><b>HausCare Records</b><span><span id="who" class="mute"></span> <button id="adm" hidden>Staff</button> <button id="pwb">Password</button> <button id="home">Patients</button> <button id="out">Sign out</button></span></header>
+<main id="app"></main>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// ---- Paste your two values from Supabase: Project Settings > API ----
+const SB_URL = 'https://clmmwdqubsinxvgrwppu.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsbW13ZHF1YnNpbnh2Z3J3cHB1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNzIyMzMsImV4cCI6MjExMjg0ODIzM30.O-rk89W6qSBQLtopHOKAlZbLfng23uARMxJsXJNiZs8';
+// ---------------------------------------------------------------------
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const REQUIRE_2FA = true; // set to false only while testing with made-up patients
+const $ = s => document.querySelector(s), app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fdate = d => d ? new Date(d).toLocaleString('en-GB', {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+const AREAS = ['Gwarinpa','Wuse','Maitama','Wuye','Asokoro','Apo'];
+let me = null, idle;
+
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2200)}
+function resetIdle(){clearTimeout(idle);if(me)idle=setTimeout(async()=>{await sb.auth.signOut();location.reload()},15*60*1000)}
+['click','keydown','touchstart'].forEach(e=>addEventListener(e,resetIdle));
+const debounce=(f,ms=300)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}};
+function formData(form, numeric=[]){const o={};new FormData(form).forEach((v,k)=>{v=String(v).trim();o[k]=v===''?null:(numeric.includes(k)?Number(v):v)});return o}
+
+// ---------- sign-in and two-step ----------
+function login(msg=''){
+  me=null;$('#bar').hidden=true;
+  app.innerHTML=`<form id="lf" class="card"><h2>Sign in</h2><p class="err">${esc(msg)}</p>
+  <label>Email<input type="email" name="e" required autocomplete="username"></label>
+  <label>Password<input type="password" name="p" required autocomplete="current-password"></label>
+  <p><button>Sign in</button></p></form>`;
+  $('#lf').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+    const {error}=await sb.auth.signInWithPassword({email:f.get('e'),password:f.get('p')});
+    error?login('Wrong email or password.'):gate()};
+}
+async function gate(){
+  const {data:{session}}=await sb.auth.getSession(); if(!session) return login();
+  if(!REQUIRE_2FA) return start();
+  const {data:a}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if(a.currentLevel==='aal2') return start();
+  const {data:fs}=await sb.auth.mfa.listFactors();
+  const f=(fs.totp||[]).find(x=>x.status==='verified');
+  f?codeForm(f.id):enroll();
+}
+async function enroll(){
+  const {data:fs}=await sb.auth.mfa.listFactors();
+  for(const x of (fs.all||[])) if(x.status!=='verified') await sb.auth.mfa.unenroll({factorId:x.id});
+  const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'HausCare'});
+  if(error) return login(error.message);
+  app.innerHTML=`<div class="card"><h2>Set up two-step sign-in</h2>
+  <p>Open an authenticator app (Google or Microsoft Authenticator), scan this code, then type the 6-digit number it shows.</p>
+  <img src="${data.totp.qr_code}" alt="QR code" width="200" height="200">
+  <p class="mute">Cannot scan? Type this key into the app: <b>${esc(data.totp.secret)}</b></p>
+  <form id="mf"><input name="c" inputmode="numeric" maxlength="6" required placeholder="6-digit code"><p><button>Confirm</button></p></form></div>`;
+  $('#mf').onsubmit=e=>{e.preventDefault();verify(data.id,new FormData(e.target).get('c'))};
+}
+function codeForm(id){
+  app.innerHTML=`<form id="mf" class="card"><h2>Enter your code</h2><p>Open your authenticator app and type the 6-digit code for HausCare.</p>
+  <input name="c" inputmode="numeric" maxlength="6" required autofocus><p><button>Continue</button></p></form>`;
+  $('#mf').onsubmit=e=>{e.preventDefault();verify(id,new FormData(e.target).get('c'))};
+}
+async function verify(factorId,code){
+  const {data:ch,error:e1}=await sb.auth.mfa.challenge({factorId}); if(e1) return login(e1.message);
+  const {error}=await sb.auth.mfa.verify({factorId,challengeId:ch.id,code:String(code).trim()});
+  error?toast('Code not accepted. Try again.'):start();
+}
+async function start(){
+  const {data}=await sb.from('staff').select('full_name,role').maybeSingle();
+  if(!data){app.innerHTML='<div class="card"><h2>No access</h2><p>This account has not been given access to HausCare Records.</p></div>';return}
+  me=data;$('#who').textContent=data.full_name;$('#adm').hidden=data.role!=='admin';$('#bar').hidden=false;resetIdle();route();
+}
+
+// ---------- routing ----------
+addEventListener('hashchange',()=>me&&route());
+function route(){
+  const [a,b,c]=location.hash.slice(1).split('/');
+  ({admin:()=>admin(),password:()=>pwform(),p:()=>patient(b),new:()=>pform(),edit:()=>pform(b),v:()=>vform(b,c)}[a]||list)();
+}
+$('#home').onclick=()=>{location.hash='';list()};
+$('#adm').onclick=()=>location.hash='#admin';
+$('#pwb').onclick=()=>location.hash='#password';
+$('#out').onclick=async()=>{await sb.auth.signOut();location.reload()};
+
+// ---------- patient list ----------
+function list(){
+  app.innerHTML=`<div class="row"><input id="q" type="search" placeholder="Search name, phone or number"><button id="np">+ New</button></div><div id="pl" class="mute">Loading…</div>`;
+  $('#np').onclick=()=>location.hash='#new';
+  $('#q').oninput=debounce(load);load();
+}
+async function load(){
+  const q=($('#q').value||'').trim().replace(/[%,()*]/g,'');
+  let r=sb.from('patients').select('id,patient_no,full_name,sex,age_years,area').order('created_at',{ascending:false}).limit(50);
+  if(q) r=r.or(`full_name.ilike.%${q}%,phone.ilike.%${q}%,patient_no.ilike.%${q}%`);
+  const {data,error}=await r;
+  $('#pl').innerHTML=error?'<p class="err">Could not load patients.</p>':data.length?data.map(p=>
+    `<a class="item" href="#p/${p.id}"><b>${esc(p.full_name)}</b><span>${esc(p.patient_no)} · ${esc(p.sex||'')} ${p.age_years??''} · ${esc(p.area||'')}</span></a>`).join(''):'<p>No patients found.</p>';
+}
+
+// ---------- patient page ----------
+const firstLine=n=>(n||'').split('\n').find(l=>l.trim()&&!/^[A-Za-z \/]+:\s*$/.test(l.trim()))||'';
+async function patient(id){
+  app.innerHTML='<p class="mute">Loading…</p>';
+  const [{data:p},{data:vs}]=await Promise.all([
+    sb.from('patients').select('*').eq('id',id).maybeSingle(),
+    sb.from('visits').select('id,visit_date,visit_type,note,follow_up_date,created_by_name').eq('patient_id',id).order('visit_date',{ascending:false})]);
+  if(!p){app.innerHTML='<p class="err">Patient not found.</p>';return}
+  sb.rpc('log_view',{p_patient:id});
+  app.innerHTML=`<div class="card"><h2>${esc(p.full_name)}</h2>
+  <p class="mute">${esc(p.patient_no)} · ${esc(p.sex||'')} ${p.age_years??''} yrs</p>
+  ${p.allergies?`<div class="warn"><b>Allergies:</b> ${esc(p.allergies)}</div>`:''}
+  <p>📞 ${esc(p.phone||'-')}<br>📍 ${esc([p.area,p.address].filter(Boolean).join(', ')||'-')}<br>Next of kin: ${esc(p.next_of_kin_name||'-')} ${esc(p.next_of_kin_phone||'')}</p>
+  <a class="btn alt" style="border:1.5px solid var(--brand);background:transparent;color:var(--brand)" href="#edit/${id}">Edit details</a>
+  <a class="btn" href="#v/${id}/new">+ New visit</a></div>
+  <h3>Visits</h3>${(vs||[]).length?vs.map(v=>`<a class="item" href="#v/${id}/${v.id}"><b>${fdate(v.visit_date)}</b> · ${esc(v.visit_type)}<span>${esc(firstLine(v.note).slice(0,90))}${v.created_by_name?' · '+esc(v.created_by_name):''}${v.follow_up_date?' · Follow-up '+esc(v.follow_up_date):''}</span></a>`).join(''):'<p class="mute">No visits yet.</p>'}`;
+}
+
+// ---------- patient form ----------
+async function pform(id){
+  let p={};
+  if(id){const r=await sb.from('patients').select('*').eq('id',id).maybeSingle();p=r.data||{}}
+  app.innerHTML=`<form id="pf" class="card"><h2>${id?'Edit patient':'New patient'}</h2>
+  <label>Full name *<input name="full_name" required value="${esc(p.full_name)}"></label>
+  <div class="grid2"><label>Sex<select name="sex"><option value="">-</option>${['Female','Male'].map(s=>`<option ${p.sex===s?'selected':''}>${s}</option>`).join('')}</select></label>
+  <label>Age (years)<input name="age_years" type="number" min="0" max="130" inputmode="numeric" value="${esc(p.age_years)}"></label></div>
+  <label>Phone<input name="phone" type="tel" value="${esc(p.phone)}"></label>
+  <label>Area<input name="area" list="areas" value="${esc(p.area)}"><datalist id="areas">${AREAS.map(a=>`<option value="${a}">`).join('')}</datalist></label>
+  <label>Address / landmark<input name="address" value="${esc(p.address)}"></label>
+  <label>Allergies<input name="allergies" placeholder="e.g. Penicillin. Leave empty if none known" value="${esc(p.allergies)}"></label>
+  <div class="grid2"><label>Next of kin<input name="next_of_kin_name" value="${esc(p.next_of_kin_name)}"></label>
+  <label>Next of kin phone<input name="next_of_kin_phone" type="tel" value="${esc(p.next_of_kin_phone)}"></label></div>
+  <p><button>Save</button> <button type="button" class="alt" id="cx">Cancel</button></p></form>`;
+  $('#cx').onclick=()=>history.back();
+  $('#pf').onsubmit=async e=>{e.preventDefault();const o=formData(e.target,['age_years']);
+    const r=id?await sb.from('patients').update(o).eq('id',id).select('id').single():await sb.from('patients').insert(o).select('id').single();
+    if(r.error) return toast('Could not save. Check your connection.');
+    toast('Saved');location.hash='#p/'+r.data.id};
+}
+
+// ---------- visit form ----------
+const TEMPLATE=sex=>['PC:','','PMH:','','DRUG HX:',''].concat(sex==='Female'?['GYNAE HX:','']:[],['O/E:','','VITALS: BP   PR   RR   TEMP   SpO2   RBS   WT','','ASSESSMENT:','','PLAN:','']).join('\n');
+async function vform(pid,vid){
+  const isNew=vid==='new';
+  const [{data:p},vr]=await Promise.all([sb.from('patients').select('id,full_name,sex,allergies').eq('id',pid).maybeSingle(),
+    isNew?{data:{}}:sb.from('visits').select('*').eq('id',vid).maybeSingle()]);
+  const v=vr.data||{}; if(!p){app.innerHTML='<p class="err">Patient not found.</p>';return}
+  const N=(n,l,extra='')=>`<label>${l}<input name="${n}" ${extra} value="${esc(v[n])}"></label>`;
+  app.innerHTML=`<form id="vf" class="card"><h2>${isNew?'New visit':'Visit'}: ${esc(p.full_name)}</h2>
+  ${isNew?'':`<p class="mute">Written by <b>${esc(v.created_by_name||'unknown')}</b> · ${fdate(v.created_at)}${new Date(v.updated_at)-new Date(v.created_at)>1000?`<br>Last edited by <b>${esc(v.updated_by_name||'unknown')}</b> · ${fdate(v.updated_at)}`:''}</p>`}
+  ${p.allergies?`<div class="warn"><b>Allergies:</b> ${esc(p.allergies)}</div>`:''}
+  <label>Visit type<select name="visit_type">${['Home visit','Online consultation'].map(t=>`<option ${v.visit_type===t?'selected':''}>${t}</option>`).join('')}</select></label>
+  <label>Visit note<textarea name="note" style="min-height:55vh;line-height:1.55">${esc(isNew?TEMPLATE(p.sex):v.note)}</textarea></label>
+  <p class="mute">Type freely under each heading. Add or delete headings as you like.</p>
+  <label class="chk"><input type="checkbox" name="consent_given" ${v.consent_given?'checked':''}> The patient (or their family) agreed to this visit and to their records being kept.</label>
+  ${N('consent_note','Consent note (optional)','placeholder="e.g. verbal consent from patient"')}
+  <div class="grid2">${N('follow_up_date','Follow-up date','type="date"')}${N('fee_paid','Fee paid (₦)','type="number" inputmode="numeric" min="0"')}</div>
+  <p><button>Save visit</button> <button type="button" class="alt" id="cx">Back</button></p></form>
+  <div id="files"></div>`;
+  $('#cx').onclick=()=>location.hash='#p/'+pid;
+  $('#vf').onsubmit=async e=>{e.preventDefault();const o=formData(e.target,['fee_paid']);
+    o.consent_given=e.target.querySelector('[name=consent_given]').checked;
+    const r=isNew?await sb.from('visits').insert({...o,patient_id:pid}).select('id').single():await sb.from('visits').update(o).eq('id',vid).select('id').single();
+    if(r.error) return toast('Could not save. Check your connection.');
+    toast('Saved');if(isNew)location.hash=`#v/${pid}/${r.data.id}`};
+  if(!isNew) files(pid,vid); else $('#files').innerHTML='<p class="mute">Save the visit first, then you can attach photos or results.</p>';
+}
+
+// ---------- staff admin and password ----------
+async function call(body){const {data,error}=await sb.functions.invoke('staff-admin',{body});return error||!data?{ok:false,error:'Could not reach the staff service.'}:data}
+function pwform(){
+  app.innerHTML=`<form id="pw" class="card"><h2>Change password</h2><label>New password<input type="password" name="p" minlength="10" required autocomplete="new-password"></label><p class="mute">At least 10 characters.</p><p><button>Save</button></p></form>`;
+  $('#pw').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:new FormData(e.target).get('p')});toast(error?error.message:'Password changed');if(!error)location.hash=''};
+}
+async function admin(){
+  if(me.role!=='admin'){location.hash='';return}
+  app.innerHTML='<p class="mute">Loading…</p>';
+  const r=await call({action:'list'}); if(!r.ok){app.innerHTML=`<p class="err">${esc(r.error)}</p>`;return}
+  const names=Object.fromEntries(r.staff.map(s=>[s.id,s.full_name]));
+  const {data:log}=await sb.from('audit_log').select('at,user_id,action,table_name').order('at',{ascending:false}).limit(40);
+  app.innerHTML=`<div class="card"><h2>Staff</h2>${r.staff.map(s=>`<div class="item"><b>${esc(s.full_name)}</b> · ${esc(s.role)}<span>${esc(s.email)}</span>${s.id!==r.me?`<p><button class="alt" data-a="reset" data-id="${s.id}">Reset password</button> <button class="alt" data-a="remove" data-id="${s.id}">Remove access</button></p>`:''}</div>`).join('')}</div>
+  <form id="sf" class="card"><h2>Add staff</h2>
+  <label>Name as shown on notes<input name="full_name" required placeholder="Dr. Ibrahim"></label>
+  <label>Email<input name="email" type="email" required></label>
+  <div class="grid2"><label>Role<select name="role"><option>doctor</option><option>nurse</option><option>admin</option></select></label>
+  <label>Temporary password<input name="password" minlength="10" required placeholder="10+ characters"></label></div>
+  <p class="mute">Give them the password in person. They should change it at first sign-in with the Password button.</p><p><button>Add staff</button></p></form>
+  <div class="card"><h3 style="margin-top:0">Recent activity</h3>${(log||[]).map(l=>`<p class="mute" style="margin:4px 0">${fdate(l.at)} · ${esc(names[l.user_id]||'(removed)')} · ${esc(l.action)} ${esc(l.table_name||'')}</p>`).join('')||'<p class="mute">Nothing yet.</p>'}</div>`;
+  $('#sf').onsubmit=async e=>{e.preventDefault();const x=await call({action:'create',...formData(e.target)});toast(x.ok?'Staff added':x.error);if(x.ok)admin()};
+  app.querySelectorAll('button[data-a]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.id;
+    if(b.dataset.a==='remove'){
+      if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to confirm';return}
+      const x=await call({action:'remove',id});toast(x.ok?'Access removed':x.error);admin();
+    }else{
+      const row=b.closest('.item');b.remove();
+      row.insertAdjacentHTML('beforeend','<form class="rf row"><input name="p" minlength="10" required placeholder="New password (10+ characters)"><button>Set</button></form>');
+      row.querySelector('.rf').onsubmit=async e=>{e.preventDefault();const x=await call({action:'reset',id,password:new FormData(e.target).get('p')});toast(x.ok?'Password reset':x.error);admin()};
+    }
+  });
+}
+
+// ---------- attachments ----------
+async function files(pid,vid){
+  const box=$('#files');
+  const {data}=await sb.from('attachments').select('id,file_name,storage_path').eq('visit_id',vid).order('created_at');
+  box.innerHTML=`<div class="card"><h3 style="margin-top:0">Attachments</h3>${(data||[]).map(f=>`<p><a href="#" data-p="${esc(f.storage_path)}">📎 ${esc(f.file_name)}</a></p>`).join('')||'<p class="mute">None yet.</p>'}
+  <input type="file" id="fi" accept="image/*,application/pdf"></div>`;
+  box.querySelectorAll('a[data-p]').forEach(a=>a.onclick=async e=>{e.preventDefault();
+    const {data:u}=await sb.storage.from('attachments').createSignedUrl(a.dataset.p,60);u&&window.open(u.signedUrl,'_blank')});
+  $('#fi').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+    const path=`${pid}/${vid}/${crypto.randomUUID()}-${f.name.replace(/[^\w.\-]/g,'_')}`;
+    const up=await sb.storage.from('attachments').upload(path,f,{contentType:f.type});
+    if(up.error) return toast('Upload failed (max 10 MB; photos or PDF only).');
+    await sb.from('attachments').insert({patient_id:pid,visit_id:vid,storage_path:path,file_name:f.name,content_type:f.type});
+    toast('Attached');files(pid,vid)};
+}
+
+gate();
+</script>
+</body>
+</html>
